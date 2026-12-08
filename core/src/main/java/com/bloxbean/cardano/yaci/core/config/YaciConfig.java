@@ -9,6 +9,7 @@ public enum YaciConfig {
     private boolean returnBlockCbor;
     private boolean returnTxBodyCbor;
     private boolean returnFullTxCbor;
+    private volatile boolean leiosHeaderHashEnabled;
 
     private boolean blockFetchCheckRangeExists = false;
     private boolean serverVirtualThreads = false;
@@ -90,5 +91,19 @@ public enum YaciConfig {
      */
     public void setReturnFullTxCbor(boolean returnFullTxCbor) {
         this.returnFullTxCbor = returnFullTxCbor;
+    }
+
+    /** Whether 12-field Leios headers use the ledger hash introduced on Musashi w49. */
+    public boolean isLeiosHeaderHashEnabled() {
+        return leiosHeaderHashEnabled;
+    }
+
+    /**
+     * Select the header hash rule before starting sync. The w42 prototype and w49 both report
+     * protocol 12.0 and use the same header layout. Leave this disabled for prototype fixtures.
+     * The setting applies to all clients in the JVM. Other header layouts always use their original hash.
+     */
+    public void setLeiosHeaderHashEnabled(boolean enabled) {
+        leiosHeaderHashEnabled = enabled;
     }
 }

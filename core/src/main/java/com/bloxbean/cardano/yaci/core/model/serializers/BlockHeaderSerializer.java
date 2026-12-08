@@ -5,10 +5,12 @@ import co.nstant.in.cbor.model.Array;
 import co.nstant.in.cbor.model.ByteString;
 import co.nstant.in.cbor.model.DataItem;
 import com.bloxbean.cardano.client.common.cbor.CborSpan;
+import com.bloxbean.cardano.client.crypto.Blake2bUtil;
 import com.bloxbean.cardano.client.spec.Era;
 import com.bloxbean.cardano.client.transaction.raw.BlockEnvelope;
 import com.bloxbean.cardano.client.transaction.raw.RawHeader;
 import com.bloxbean.cardano.client.transaction.raw.RawVrfCert;
+import com.bloxbean.cardano.yaci.core.config.YaciConfig;
 import com.bloxbean.cardano.yaci.core.exception.CborRuntimeException;
 import com.bloxbean.cardano.yaci.core.model.BlockHeader;
 import com.bloxbean.cardano.yaci.core.model.EbAnnouncement;
@@ -21,12 +23,13 @@ import com.bloxbean.cardano.yaci.core.protocol.Serializer;
 import com.bloxbean.cardano.yaci.core.util.CborSerializationUtil;
 import com.bloxbean.cardano.yaci.core.util.HexUtil;
 
+import java.util.Arrays;
 import java.util.function.Supplier;
 
 /**
- * Maps CCL's {@link RawHeader}, which reads both header layouts, to Yaci's model. {@code blockHash} is the hash of the
- * header's original bytes (ADR 0003 D8), except from the deprecated {@code getBlockHeaderFromHeaderArray}, which has
- * only a decoded array and so hashes its encoding.
+ * Maps CCL's {@link RawHeader} to Yaci's model. By default this hashes the whole header (ADR 0003 D8).
+ * See {@link YaciConfig#setLeiosHeaderHashEnabled(boolean)} for the Musashi w49 rule.
+ * The deprecated {@code getBlockHeaderFromHeaderArray} only has a decoded array and hashes a re-encoding.
  */
 public enum BlockHeaderSerializer implements Serializer<BlockHeader> {
     INSTANCE;
@@ -117,7 +120,7 @@ public enum BlockHeaderSerializer implements Serializer<BlockHeader> {
                         .build())
                 // In Dijkstra the pair is the highest supported major version and the software tag (ADR 0003 D4a).
                 .protocolVersion(new ProtocolVersion(header.protocolMajor(), header.protocolMinor()))
-                .blockHash(hex(header.hash()));
+                .blockHash(hex(headerHash(header)));
         header.vrfResult().ifPresent(vrf -> body.vrfResult(vrfCert(vrf)));
         header.nonceVrf().ifPresent(vrf -> body.nonceVrf(vrfCert(vrf)));
         header.leaderVrf().ifPresent(vrf -> body.leaderVrf(vrfCert(vrf)));
@@ -127,6 +130,19 @@ public enum BlockHeaderSerializer implements Serializer<BlockHeader> {
                 .ifPresent(announcement -> body.ebAnnouncement(new EbAnnouncement(hex(announcement.hash()),
                         announcement.size())));
         return new BlockHeader(body.build(), hex(header.bodySignature()));
+    }
+
+    private static byte[] headerHash(RawHeader header) {
+        if (!YaciConfig.INSTANCE.isLeiosHeaderHashEnabled() || header.leiosCertInBody().isEmpty()) {
+            return header.hash();
+        }
+        // Cardano.Protocol.Leios.BlockHeader at 7e72138b, SafeToHash (Header crypto).
+        // Hash the exact body followed by the raw KES signature, excluding both CBOR wrappers.
+        byte[] body = header.bodySpan().bytes();
+        byte[] signature = header.bodySignature();
+        byte[] input = Arrays.copyOf(body, body.length + signature.length);
+        System.arraycopy(signature, 0, input, body.length, signature.length);
+        return Blake2bUtil.blake2bHash256(input);
     }
 
     private static VrfCert vrfCert(RawVrfCert vrf) {
